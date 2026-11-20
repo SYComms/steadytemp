@@ -6,7 +6,13 @@ products, and a signed paperwork pack. Own catalogue, own branding, own contract
 """
 import streamlit as st
 
-st.set_page_config(page_title="SteadyTemp Quotes", page_icon="❄️", layout="wide")
+_FAVICON = __import__("pathlib").Path(__file__).parent / "brand" / "favicon.png"
+st.set_page_config(page_title="SteadyTemp Quotes", page_icon=str(_FAVICON) if _FAVICON.exists() else "❄️", layout="wide")
+st.markdown("""<style>
+@import url('https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&display=swap');
+html, body, .stApp, p, li, label, input, textarea, table, h1, h2, h3, h4, h5, h6, .stMarkdown, button p {font-family:'Instrument Sans', sans-serif !important}
+h1, h2, h3 {letter-spacing:-0.03em; font-weight:500 !important}
+</style>""", unsafe_allow_html=True)      # SteadyTemp brand typeface (Instrument Sans) across the portal
 
 import io, json, os, re, uuid, hmac, hashlib, html as html_lib
 from datetime import date, datetime
@@ -45,7 +51,7 @@ def s(text):
         return ""
     text = str(text)
     for a, b in {"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-",
-                 "…": "...", " ": " ", "®": "(R)", "©": "(C)", "•": "-"}.items():
+                 "…": "...", " ": " ", "®": "(R)", "©": "(C)", "•": "-", "½": "1/2", "¼": "1/4", "¾": "3/4"}.items():
         text = text.replace(a, b)
     return text.encode("latin-1", errors="replace").decode("latin-1")
 
@@ -332,7 +338,12 @@ for _k, _v in default_config()["costs"].items():
 for _k, _v in (("authed", False), ("current_user", None)):
     st.session_state.setdefault(_k, _v)
 
-LOGO_FILE = Path(__file__).parent / "steadytemp_logo.png"      # the logo from the letterhead, used on the paperwork and in the portal
+BRAND_DIR = Path(__file__).parent / "brand"                                # SteadyTemp brand pack (logos, font, favicon)
+LOGO_FILE = BRAND_DIR / "steadytemp-logo-colour.png"                       # full-colour logo - paperwork (white backgrounds)
+if not LOGO_FILE.exists():
+    LOGO_FILE = Path(__file__).parent / "steadytemp_logo.png"              # older logo, if the brand folder is missing
+LOGO_DARK_FILE = BRAND_DIR / "steadytemp-logo-colour-on-dark.png"         # portal (dark background)
+LOGO_WHITE_FILE = BRAND_DIR / "steadytemp-logo-white.png"                 # on Steady Blue
 
 def _logo_stream():
     """The letterhead logo (steadytemp_logo.png next to app.py); falls back to a logo uploaded in Admin."""
@@ -350,9 +361,10 @@ def _logo_stream():
     except Exception:
         return None
 
-def logo_html(height=44):
-    """The logo as an <img> for the portal (on a white tile so it reads on the dark theme)."""
-    lg = _logo_stream()
+def logo_html(height=44, variant="dark"):
+    """The logo as an <img> for the portal: the on-dark version by default, or the white one for a blue background."""
+    _f = {"dark": LOGO_DARK_FILE, "white": LOGO_WHITE_FILE}.get(variant)
+    lg = io.BytesIO(_f.read_bytes()) if (_f is not None and _f.exists()) else _logo_stream()
     if lg is None:
         return ""
     import base64
@@ -363,13 +375,12 @@ def _login_screen():
     with _m:
         _lg = logo_html(58)
         if _lg:
-            st.markdown(f"<div style='margin:2.5rem 0 1rem;text-align:center'><div style='display:inline-block;background:#fff;border-radius:16px;"
-                        f"padding:16px 22px;border-bottom:4px solid #FF650D'>{_lg}</div>"
-                        f"<div style='color:#7FC8EE;margin-top:.7rem'>Quotes &amp; paperwork</div></div>", unsafe_allow_html=True)
+            st.markdown(f"<div style='margin:3rem 0 1.4rem;text-align:center'><div style='display:inline-block'>{_lg}</div>"
+                        f"<div style='color:#8D95A3;margin-top:.9rem;letter-spacing:.02em'>Quotes &amp; paperwork</div></div>", unsafe_allow_html=True)
         else:
             st.markdown(f"<div style='text-align:center;margin:2.5rem 0 1rem'><div style='font-size:2.4rem'>❄️</div>"
-                        f"<div style='font-size:1.7rem;font-weight:800;color:#FF650D'>{esc(CO['trading'])}</div>"
-                        f"<div style='color:#7FC8EE'>Quotes &amp; paperwork</div></div>", unsafe_allow_html=True)
+                        f"<div style='font-size:1.7rem;font-weight:800;color:#0B63F6'>{esc(CO['trading'])}</div>"
+                        f"<div style='color:#8D95A3'>Quotes &amp; paperwork</div></div>", unsafe_allow_html=True)
         with st.container(border=True):
             if USERS:
                 em = st.text_input("Email", key="lg_email", placeholder="you@yourcompany.co.uk")
@@ -630,8 +641,19 @@ def _load_quote_cb():
         st.session_state["_quote_loaded"] = "ERR"
 
 # ───────────────────────────── paperwork (PDF) ─────────────────────────────
-NAVY, ACCENT, PALE = (4, 67, 174), (255, 101, 13), (232, 240, 251)      # SteadyTemp letterhead blue and orange
-DEEP = (0, 40, 105)                                                       # the dark blue of the letterhead footer
+NAVY, ACCENT, PALE = (11, 99, 246), (9, 80, 201), (232, 240, 254)      # brand: Steady Blue, Blue Dark, Blue Soft
+DEEP = INK = (10, 15, 26)                                                 # brand Black - headlines
+GREY, LINE = (91, 100, 114), (227, 232, 239)                              # brand Grey (secondary text) and Line (dividers)
+_FONT_R, _FONT_M = BRAND_DIR / "InstrumentSans-Regular.ttf", BRAND_DIR / "InstrumentSans-Medium.ttf"
+PDF_FONT = "Instrument" if (_FONT_R.exists() and _FONT_M.exists()) else "Helvetica"   # brand typeface on every PDF
+
+class BrandPDF(FPDF):
+    """FPDF with the brand font (Instrument Sans: Regular, Medium for emphasis) registered."""
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        if PDF_FONT != "Helvetica":
+            for _st, _f in (("", _FONT_R), ("B", _FONT_M), ("I", _FONT_R), ("BI", _FONT_M)):
+                self.add_font(PDF_FONT, _st, str(_f))
 
 def Q(key, default=""):
     v = st.session_state.get(key, default)
@@ -650,72 +672,67 @@ def company_lines():
     l2 = "  |  ".join(x for x in (", ".join(a for a in CO["addr"] if a), CO.get("vat") if "pending" not in str(CO.get("vat", "")).lower() else "") if x)
     return l1, l2
 
-class DocPDF(FPDF):
+class DocPDF(BrandPDF):
     def footer(self):
-        """Letterhead-style footer: orange and blue bands with the company details."""
-        h = 14
-        y = self.h - h
-        self.set_fill_color(*ACCENT); self.rect(0, y - 1.1, self.w, 1.1, "F")
-        self.set_fill_color(*DEEP); self.rect(0, y, self.w, h, "F")
+        """Brand footer: a hairline, the company details in grey, and the page number."""
+        y = self.h - 15
+        self.set_draw_color(*LINE); self.set_line_width(0.3); self.line(self.l_margin, y, self.w - self.r_margin, y)
         l1, l2 = company_lines()
-        self.set_text_color(255, 255, 255)
-        self.set_xy(10, y + 2.6); self.set_font("Helvetica", "B", 7.2); self.cell(self.w - 20, 3.8, s(l1), align="C")
-        self.set_xy(10, y + 6.6); self.set_font("Helvetica", "", 7); self.cell(self.w - 20, 3.8, s(l2), align="C")
+        self.set_text_color(*GREY)
+        self.set_xy(self.l_margin, y + 2.2); self.set_font(PDF_FONT, "B", 7); self.cell(self.w - self.l_margin - self.r_margin - 22, 3.6, s(l1))
+        self.set_xy(self.l_margin, y + 5.8); self.set_font(PDF_FONT, "", 7); self.cell(self.w - self.l_margin - self.r_margin - 22, 3.6, s(l2))
         if CO.get("legal_line"):
-            self.set_xy(10, y + 10); self.set_font("Helvetica", "I", 6); self.cell(self.w - 20, 3, s(CO["legal_line"]), align="C")
-        self.set_xy(self.w - 40, y - 5.5); self.set_font("Helvetica", "", 7); self.set_text_color(130, 140, 150)
-        self.cell(30, 4, f"Page {self.page_no()} of {{nb}}", align="R")
-        self.set_text_color(0, 0, 0)
+            self.set_xy(self.l_margin, y + 9.4); self.set_font(PDF_FONT, "", 6); self.cell(self.w - self.l_margin - self.r_margin, 3, s(CO["legal_line"]))
+        self.set_xy(self.w - self.r_margin - 22, y + 2.2); self.set_font(PDF_FONT, "", 7)
+        self.cell(22, 3.6, f"Page {self.page_no()} of {{nb}}", align="R")
+        self.set_text_color(0, 0, 0); self.set_draw_color(0, 0, 0); self.set_line_width(0.2)
 
 def doc_header(pdf, title, subtitle=""):
-    """Letterhead-style page top: logo on the left, document title on the right, blue rule with an orange accent."""
+    """Brand page top: the logo on the left, the document title on the right, a hairline beneath."""
     pdf.add_page()
-    pdf.set_fill_color(*NAVY); pdf.rect(0, 0, pdf.w, 2.2, "F")
-    pdf.set_fill_color(*ACCENT); pdf.rect(0, 2.2, pdf.w * 0.38, 1.0, "F")
     lg = _logo_stream()
-    title_y = 9
     if lg is not None:
         try:
-            pdf.image(lg, x=pdf.l_margin, y=7.5, h=15)
+            pdf.image(lg, x=pdf.l_margin, y=11, h=9)
         except Exception:
             lg = None
     if lg is None:
-        pdf.set_xy(pdf.l_margin, 9); pdf.set_font("Helvetica", "B", 18); pdf.set_text_color(*NAVY)
+        pdf.set_xy(pdf.l_margin, 11); pdf.set_font(PDF_FONT, "B", 18); pdf.set_text_color(*INK)
         pdf.cell(100, 9, s(CO["trading"]), ln=True)
-    pdf.set_xy(pdf.w - pdf.r_margin - 95, title_y); pdf.set_font("Helvetica", "B", 15); pdf.set_text_color(*NAVY)
-    pdf.cell(95, 8, s(title), align="R", ln=True)
-    pdf.set_xy(pdf.w - pdf.r_margin - 95, title_y + 8); pdf.set_font("Helvetica", "", 8); pdf.set_text_color(90, 100, 110)
-    pdf.cell(95, 4.5, s(subtitle or "Air conditioning supplied, installed and supported"), align="R", ln=True)
+    pdf.set_xy(pdf.w - pdf.r_margin - 100, 9.5); pdf.set_font(PDF_FONT, "B", 15); pdf.set_text_color(*INK)
+    pdf.cell(100, 8, s(title), align="R", ln=True)
+    pdf.set_xy(pdf.w - pdf.r_margin - 100, 17.5); pdf.set_font(PDF_FONT, "", 8); pdf.set_text_color(*GREY)
+    pdf.cell(100, 4.5, s(subtitle or "Air conditioning supplied, installed and supported"), align="R", ln=True)
     rep = Q("q_rep")
     if rep:
-        pdf.set_x(pdf.w - pdf.r_margin - 95); pdf.set_font("Helvetica", "I", 7.5)
-        pdf.cell(95, 4, s(f"Prepared by: {rep}"), align="R")
-    pdf.set_draw_color(*NAVY); pdf.set_line_width(0.6); pdf.line(pdf.l_margin, 26, pdf.w - pdf.r_margin, 26)
-    pdf.set_draw_color(*ACCENT); pdf.set_line_width(0.6); pdf.line(pdf.w - pdf.r_margin - 30, 27.2, pdf.w - pdf.r_margin, 27.2)
+        pdf.set_x(pdf.w - pdf.r_margin - 100); pdf.set_font(PDF_FONT, "", 7.5)
+        pdf.cell(100, 4, s(f"Prepared by: {rep}"), align="R")
+    pdf.set_draw_color(*LINE); pdf.set_line_width(0.3); pdf.line(pdf.l_margin, 27.5, pdf.w - pdf.r_margin, 27.5)
+    pdf.set_draw_color(*NAVY); pdf.set_line_width(0.8); pdf.line(pdf.l_margin, 27.5, pdf.l_margin + 24, 27.5)
     pdf.set_draw_color(0, 0, 0); pdf.set_line_width(0.2)
     pdf.set_text_color(0, 0, 0)
-    pdf.set_y(32)
+    pdf.set_y(33)
 
 def band(pdf, text):
     pdf.ln(2)
-    pdf.set_fill_color(*NAVY); pdf.set_text_color(255, 255, 255); pdf.set_font("Helvetica", "B", 9)
+    pdf.set_fill_color(*NAVY); pdf.set_text_color(255, 255, 255); pdf.set_font(PDF_FONT, "B", 9)
     pdf.cell(0, 6, "  " + s(text), fill=True, ln=True)
     pdf.set_text_color(0, 0, 0)
     pdf.ln(1)
 
 def para(pdf, text, size=8.5, h=4.4, align="J", style=""):
-    pdf.set_font("Helvetica", style, size)
+    pdf.set_font(PDF_FONT, style, size)
     pdf.set_x(pdf.l_margin)
     pdf.multi_cell(pdf.epw, h, s(text), align=align)
 
 def kv(pdf, label, value, lw=42):
-    pdf.set_font("Helvetica", "B", 8.5); pdf.set_text_color(90, 100, 110)
+    pdf.set_font(PDF_FONT, "B", 8.5); pdf.set_text_color(90, 100, 110)
     pdf.cell(lw, 5.2, s(label), ln=False)
-    pdf.set_font("Helvetica", "", 8.5); pdf.set_text_color(0, 0, 0)
+    pdf.set_font(PDF_FONT, "", 8.5); pdf.set_text_color(0, 0, 0)
     pdf.cell(0, 5.2, s(value), ln=True)
 
 def company_block(pdf):
-    pdf.set_font("Helvetica", "", 7.5); pdf.set_text_color(70, 80, 90)
+    pdf.set_font(PDF_FONT, "", 7.5); pdf.set_text_color(70, 80, 90)
     pdf.set_x(pdf.l_margin)
     pdf.multi_cell(pdf.epw, 3.8, s("  |  ".join(x for x in (CO["legal"], ", ".join(x for x in CO["addr"] if x), CO["reg"], CO["vat"]) if x)))
     pdf.set_text_color(0, 0, 0)
@@ -735,9 +752,9 @@ def customer_block(pdf):
 
 def equipment_table(pdf, C):
     band(pdf, "Equipment")
-    pdf.set_font("Helvetica", "B", 8); pdf.set_fill_color(*PALE)
+    pdf.set_font(PDF_FONT, "B", 8); pdf.set_fill_color(*PALE)
     pdf.cell(118, 5.5, "  Item", fill=True); pdf.cell(48, 5.5, "Type", fill=True); pdf.cell(0, 5.5, "Qty", fill=True, ln=True, align="C")
-    pdf.set_font("Helvetica", "", 8.5)
+    pdf.set_font(PDF_FONT, "", 8.5)
     shown = 0
     for it, q in C["qty"]:
         if it["group"] in ("Materials", "Labour"):
@@ -753,7 +770,7 @@ def sig_block(pdf, heading, sign, note=""):
     if pdf.get_y() > 243:
         pdf.add_page(); pdf.set_y(20)
     pdf.ln(3)
-    pdf.set_font("Helvetica", "B", 9); pdf.cell(0, 5, s(heading), ln=True)
+    pdf.set_font(PDF_FONT, "B", 9); pdf.cell(0, 5, s(heading), ln=True)
     y = pdf.get_y()
     if sign and sign.get("bytes"):
         try:
@@ -774,13 +791,13 @@ def sig_block(pdf, heading, sign, note=""):
     else:
         nm, ps = split_name_pos(Q("q_signatory"))
         when, co = "", Q("q_company")
-    pdf.set_font("Helvetica", "", 8.5)
+    pdf.set_font(PDF_FONT, "", 8.5)
     pdf.cell(95, 5, s(f"Name:  {nm or '____________________________'}"), ln=False)
     pdf.cell(0, 5, s(f"Date:  {when or '____ / ____ / ________'}"), ln=True)
     pdf.cell(95, 5, s(f"Position:  {ps or '____________________________'}"), ln=False)
     pdf.cell(0, 5, s(f"Company:  {co or '____________________________'}"), ln=True)
     if note:
-        pdf.ln(1); pdf.set_font("Helvetica", "I", 7.5); pdf.set_text_color(110, 120, 130)
+        pdf.ln(1); pdf.set_font(PDF_FONT, "I", 7.5); pdf.set_text_color(110, 120, 130)
         pdf.multi_cell(pdf.epw, 3.8, s(note)); pdf.set_text_color(0, 0, 0)
 
 def payment_text(C):
@@ -810,7 +827,7 @@ def existing_costs():
 
 def doc_proposal(pdf, C, sign):
     doc_header(pdf, "Air Conditioning Proposal")
-    pdf.set_font("Helvetica", "", 9)
+    pdf.set_font(PDF_FONT, "", 9)
     kv(pdf, "Date:", date.today().strftime("%d/%m/%Y"))
     kv(pdf, "Prepared for:", Q("q_company"))
     kv(pdf, "Address:", ", ".join(cust_address_lines()))
@@ -831,15 +848,15 @@ def doc_proposal(pdf, C, sign):
     band(pdf, "Monthly quotation" if not C["is_cash"] else "Quotation")
     ex, ex_total = existing_costs()
     if ex_total > 0:
-        pdf.set_font("Helvetica", "B", 8.5); pdf.cell(0, 5, "Your existing monthly air conditioning costs", ln=True)
-        pdf.set_font("Helvetica", "", 8.5)
+        pdf.set_font(PDF_FONT, "B", 8.5); pdf.cell(0, 5, "Your existing monthly air conditioning costs", ln=True)
+        pdf.set_font(PDF_FONT, "", 8.5)
         for lbl, v in ex:
             if v:
                 pdf.cell(120, 5, "  " + s(lbl), ln=False); pdf.cell(0, 5, money(v), ln=True, align="R")
-        pdf.set_font("Helvetica", "B", 8.5); pdf.cell(120, 5.5, "  TOTAL existing", border="T", ln=False); pdf.cell(0, 5.5, money(ex_total), border="T", ln=True, align="R")
+        pdf.set_font(PDF_FONT, "B", 8.5); pdf.cell(120, 5.5, "  TOTAL existing", border="T", ln=False); pdf.cell(0, 5.5, money(ex_total), border="T", ln=True, align="R")
         pdf.ln(2)
-    pdf.set_font("Helvetica", "B", 8.5); pdf.cell(0, 5, "New air conditioning costs", ln=True)
-    pdf.set_font("Helvetica", "", 8.5)
+    pdf.set_font(PDF_FONT, "B", 8.5); pdf.cell(0, 5, "New air conditioning costs", ln=True)
+    pdf.set_font(PDF_FONT, "", 8.5)
     if C["is_cash"]:
         pdf.cell(120, 5.2, "  Equipment, installation and set-up (one-off, plus VAT)", ln=False); pdf.cell(0, 5.2, money(C["cash_price"]), ln=True, align="R")
     else:
@@ -849,7 +866,7 @@ def doc_proposal(pdf, C, sign):
     pdf.cell(120, 5.2, s(f"  On-site support after year {fy} (annual charge, plus VAT)"), ln=False); pdf.cell(0, 5.2, money(C["support"]), ln=True, align="R")
     if not C["is_cash"] and ex_total > 0:
         diff = ex_total - C["rental"]
-        pdf.set_font("Helvetica", "B", 8.5)
+        pdf.set_font(PDF_FONT, "B", 8.5)
         pdf.cell(120, 5.6, "  Estimated monthly difference", border="T", ln=False)
         pdf.cell(0, 5.6, (money(diff) + " saving") if diff >= 0 else (money(-diff) + " more"), border="T", ln=True, align="R")
     pdf.ln(1)
@@ -871,7 +888,7 @@ def doc_proposal(pdf, C, sign):
     if cash_back > 0:
         yes.append(("Cashback towards your requirements", money(cash_back)))
     for lbl, v in yes:
-        pdf.set_font("Helvetica", "", 8.5); pdf.cell(120, 5, "  " + s(lbl), ln=False); pdf.cell(0, 5, s(v), ln=True, align="R")
+        pdf.set_font(PDF_FONT, "", 8.5); pdf.cell(120, 5, "  " + s(lbl), ln=False); pdf.cell(0, 5, s(v), ln=True, align="R")
     if not C["is_cash"]:
         pdf.ln(1)
         para(pdf, f"Equipment rental terms: monthly rental period of {C['profile']} ({C['term_label']}), plus VAT at the prevailing rate.", style="B")
@@ -883,7 +900,7 @@ def doc_proposal(pdf, C, sign):
 
 def doc_order(pdf, C, sign):
     doc_header(pdf, "Order Form")
-    pdf.set_font("Helvetica", "", 8); company_block(pdf)
+    pdf.set_font(PDF_FONT, "", 8); company_block(pdf)
     kv(pdf, "Date:", date.today().strftime("%d/%m/%Y"))
     customer_block(pdf)
     equipment_table(pdf, C)
@@ -930,8 +947,8 @@ def doc_dd(pdf, C, sign):
              ("Step two", "Set up your account by entering the account holder's name, sort code and account number."),
              ("Step three", "Once complete you will receive an email confirming your registration.")]
     for a, b in steps:
-        pdf.set_fill_color(*PALE); pdf.set_font("Helvetica", "B", 9)
-        pdf.cell(30, 9, "  " + a, fill=True, border="B"); pdf.set_font("Helvetica", "", 9)
+        pdf.set_fill_color(*PALE); pdf.set_font(PDF_FONT, "B", 9)
+        pdf.cell(30, 9, "  " + a, fill=True, border="B"); pdf.set_font(PDF_FONT, "", 9)
         pdf.cell(0, 9, "  " + s(b), fill=True, border="B", ln=True)
         pdf.ln(1)
     pdf.ln(2)
@@ -964,13 +981,13 @@ def doc_terms(pdf, C, sign):
     for title, text in CFG["terms"]:
         if pdf.get_y() + 14 > pdf.page_break_trigger:      # don't leave a clause heading on its own at the foot of a page
             pdf.add_page()
-        pdf.set_fill_color(*NAVY); pdf.set_text_color(255, 255, 255); pdf.set_font("Helvetica", "B", 8)
+        pdf.set_fill_color(*NAVY); pdf.set_text_color(255, 255, 255); pdf.set_font(PDF_FONT, "B", 8)
         pdf.cell(0, 5, "  " + s(title), fill=True, ln=True); pdf.set_text_color(0, 0, 0)
         try:
             body = text.format(**fill)
         except Exception:
             body = text
-        pdf.set_font("Helvetica", "", 7.4); pdf.set_x(pdf.l_margin)
+        pdf.set_font(PDF_FONT, "", 7.4); pdf.set_x(pdf.l_margin)
         pdf.multi_cell(pdf.epw, 3.7, s(body), align="J"); pdf.ln(1.2)
     sig_block(pdf, "Confirmation - I have read and agree to these Terms & Conditions", sign)
 
@@ -1043,38 +1060,40 @@ def quote_ref():
     base = (Q("q_company") or "quote").upper()
     return f"ST-{date.today():%y%m%d}-{zlib.crc32(base.encode()) % 10000:04d}"
 
-LETTERHEAD_FILE = Path(__file__).parent / "steadytemp_letterhead.jpg"   # full-page A4 letterhead behind the customer quote (replace the file to change it)
-LH_BLUE = NAVY                   # the blue in the letterhead logo
+LH_BLUE = NAVY
 
-class LetterheadPDF(FPDF):
-    """A4 page with the SteadyTemp letterhead as the background; the content sits inside the white area."""
+class LetterheadPDF(DocPDF):
+    """The customer quote's letterhead, drawn from the brand pack: logo and strapline at the top, the brand footer at the bottom."""
     def header(self):
-        if LETTERHEAD_FILE.exists():
+        lg = _logo_stream()
+        if lg is not None:
             try:
-                self.image(str(LETTERHEAD_FILE), x=0, y=0, w=210, h=297)
+                self.image(lg, x=self.l_margin, y=14, h=10)
             except Exception:
                 pass
+        self.set_xy(self.w - self.r_margin - 90, 14.5); self.set_font(PDF_FONT, "B", 9); self.set_text_color(*INK)
+        self.cell(90, 5, "The right temperature, every day.", align="R")
+        self.set_xy(self.w - self.r_margin - 90, 19.5); self.set_font(PDF_FONT, "", 8); self.set_text_color(*GREY)
+        self.cell(90, 4.5, s(" · ".join(x for x in (CO.get("web"), CO.get("phone")) if x)), align="R")
+        self.set_draw_color(*LINE); self.set_line_width(0.3); self.line(self.l_margin, 30, self.w - self.r_margin, 30)
+        self.set_draw_color(*NAVY); self.set_line_width(0.8); self.line(self.l_margin, 30, self.l_margin + 24, 30)
+        self.set_draw_color(0, 0, 0); self.set_line_width(0.2); self.set_text_color(0, 0, 0)
         self.set_y(self.t_margin)
-
-    def footer(self):
-        self.set_y(246); self.set_font("Helvetica", "", 7); self.set_text_color(140, 150, 160)
-        self.cell(0, 4, f"Page {self.page_no()} of {{nb}}", align="C")
-        self.set_text_color(0, 0, 0)
 
 def build_quote_pdf():
     """A clear, customer-facing quotation on the SteadyTemp letterhead (not a contract): the systems, price, term and what happens next.
     Only the units are listed - extras, materials and labour are left off here (they still appear on the order paperwork). No costs or margins."""
     from datetime import timedelta
     C = calc()
-    has_lh = LETTERHEAD_FILE.exists()
+    has_lh = True                                   # the letterhead is drawn from the brand pack
     pdf = LetterheadPDF() if has_lh else DocPDF()
     if has_lh:
-        pdf.set_margins(19, 68, 19); pdf.set_auto_page_break(True, 54)      # keeps clear of the letterhead's logo strip and footer wave
+        pdf.set_margins(19, 38, 19); pdf.set_auto_page_break(True, 22)      # inside the brand header and footer
     else:
         pdf.set_margins(15, 15, 15); pdf.set_auto_page_break(True, 24)
     pdf.alias_nb_pages()
     right = pdf.w - pdf.r_margin
-    BLUE = LH_BLUE if has_lh else NAVY
+    BLUE = NAVY
 
     def need(h):                      # start a new page if a block of height h won't fit
         if pdf.get_y() + h > pdf.page_break_trigger:
@@ -1083,7 +1102,7 @@ def build_quote_pdf():
     def lh_band(text):
         need(14)
         pdf.ln(2.5)
-        pdf.set_fill_color(*BLUE); pdf.set_text_color(255, 255, 255); pdf.set_font("Helvetica", "B", 9)
+        pdf.set_fill_color(*BLUE); pdf.set_text_color(255, 255, 255); pdf.set_font(PDF_FONT, "B", 9)
         pdf.cell(0, 6, "  " + s(text).upper(), fill=True, ln=True)
         pdf.set_fill_color(*ACCENT); pdf.rect(pdf.l_margin, pdf.get_y(), pdf.epw, 0.6, "F")
         pdf.set_text_color(0, 0, 0); pdf.ln(2)
@@ -1096,38 +1115,38 @@ def build_quote_pdf():
     # ── title + reference ──
     valid_days = int(COST.get("quote_valid_days", 30))
     y0 = pdf.get_y()
-    pdf.set_font("Helvetica", "B", 20); pdf.set_text_color(*BLUE)
-    pdf.cell(90, 9, "QUOTATION", ln=True)
-    pdf.set_font("Helvetica", "", 8.5); pdf.set_text_color(90, 100, 110)
+    pdf.set_font(PDF_FONT, "", 22); pdf.set_text_color(*INK)
+    pdf.cell(90, 9, "Quotation", ln=True)
+    pdf.set_font(PDF_FONT, "", 8.5); pdf.set_text_color(90, 100, 110)
     pdf.cell(90, 5, "Air conditioning supplied, installed and supported", ln=True)
     pdf.set_text_color(0, 0, 0)
     for i, (lab, val) in enumerate((("Quotation ref:", quote_ref()), ("Date:", date.today().strftime("%d/%m/%Y")),
                                     ("Valid until:", (date.today() + timedelta(days=valid_days)).strftime("%d/%m/%Y")))):
         pdf.set_xy(right - 70, y0 + 1 + i * 4.6)
-        pdf.set_font("Helvetica", "B", 8.5); pdf.set_text_color(90, 100, 110); pdf.cell(30, 4.6, lab, align="R")
-        pdf.set_font("Helvetica", "", 8.5); pdf.set_text_color(0, 0, 0); pdf.cell(40, 4.6, s(val), align="R")
+        pdf.set_font(PDF_FONT, "B", 8.5); pdf.set_text_color(90, 100, 110); pdf.cell(30, 4.6, lab, align="R")
+        pdf.set_font(PDF_FONT, "", 8.5); pdf.set_text_color(0, 0, 0); pdf.cell(40, 4.6, s(val), align="R")
     pdf.set_y(y0 + 17)
 
     # ── customer (left) and our contact (right) ──
     y1 = pdf.get_y()
     contact = Q("q_contact") or split_name_pos(Q("q_signatory"))[0]
     cust = [x for x in ([contact] if contact else []) + [Q("q_company")] + cust_address_lines() if x]
-    pdf.set_font("Helvetica", "B", 7.5); pdf.set_text_color(*ACCENT); pdf.cell(90, 4.5, "PREPARED FOR", ln=True); pdf.set_text_color(0, 0, 0)
+    pdf.set_font(PDF_FONT, "B", 7.5); pdf.set_text_color(*ACCENT); pdf.cell(90, 4.5, "PREPARED FOR", ln=True); pdf.set_text_color(0, 0, 0)
     for n, line in enumerate(cust or ["-"]):
-        pdf.set_font("Helvetica", "B" if (line == Q("q_company")) else "", 9); pdf.cell(90, 4.4, s(line)[:55], ln=True)
+        pdf.set_font(PDF_FONT, "B" if (line == Q("q_company")) else "", 9); pdf.cell(90, 4.4, s(line)[:55], ln=True)
     y_left = pdf.get_y()
     ours = [x for x in (Q("q_rep"), CO.get("phone"), CO.get("email"), CO.get("web")) if x]
-    pdf.set_xy(right - 70, y1); pdf.set_font("Helvetica", "B", 7.5); pdf.set_text_color(*ACCENT)
+    pdf.set_xy(right - 70, y1); pdf.set_font(PDF_FONT, "B", 7.5); pdf.set_text_color(*ACCENT)
     pdf.cell(70, 4.5, "YOUR CONTACT", align="R")
     pdf.set_text_color(0, 0, 0)
     for n, line in enumerate(ours):
-        pdf.set_xy(right - 70, y1 + 4.5 + n * 4.4); pdf.set_font("Helvetica", "B" if n == 0 and Q("q_rep") else "", 9)
+        pdf.set_xy(right - 70, y1 + 4.5 + n * 4.4); pdf.set_font(PDF_FONT, "B" if n == 0 and Q("q_rep") else "", 9)
         pdf.cell(70, 4.4, s(line), align="R")
     pdf.set_y(max(y_left, y1 + 4.5 + len(ours) * 4.4) + 4)
 
     # ── letter opening ──
     first = (contact.split() or [""])[0] if contact else ""
-    pdf.set_font("Helvetica", "", 9.5); pdf.cell(0, 5, s(f"Dear {first}," if first else "Dear Sir / Madam,"), ln=True); pdf.ln(1)
+    pdf.set_font(PDF_FONT, "", 9.5); pdf.cell(0, 5, s(f"Dear {first}," if first else "Dear Sir / Madam,"), ln=True); pdf.ln(1)
     para(pdf, "Thank you for the opportunity to quote. Below is the system we recommend, what it will cost, and what is included. "
               "Everything is supplied, installed and supported by one team.", size=9, h=4.8)
 
@@ -1161,10 +1180,10 @@ def build_quote_pdf():
             except Exception:
                 pass
         pdf.set_xy(pdf.l_margin + 32, y + (2 if rh > 12 else 0.8))
-        pdf.set_font("Helvetica", "B", 9); pdf.cell(90, 5, s(it["name"])[:52], ln=True)
-        pdf.set_x(pdf.l_margin + 32); pdf.set_font("Helvetica", "", 8); pdf.set_text_color(100, 110, 120)
+        pdf.set_font(PDF_FONT, "B", 9); pdf.cell(90, 5, s(it["name"])[:52], ln=True)
+        pdf.set_x(pdf.l_margin + 32); pdf.set_font(PDF_FONT, "", 8); pdf.set_text_color(100, 110, 120)
         pdf.cell(90, 4.5, s(it.get("desc") or it["group"])[:60], ln=False); pdf.set_text_color(0, 0, 0)
-        pdf.set_xy(right - 22, y + (3.5 if rh > 12 else 2.2)); pdf.set_font("Helvetica", "B", 11)
+        pdf.set_xy(right - 22, y + (3.5 if rh > 12 else 2.2)); pdf.set_font(PDF_FONT, "B", 11)
         pdf.cell(22, 6, f"x {q}", align="R")
         pdf.set_y(y + rh); pdf.set_draw_color(215, 225, 235); pdf.line(pdf.l_margin, pdf.get_y(), right, pdf.get_y()); pdf.set_draw_color(0, 0, 0)
         pdf.ln(0.8)
@@ -1195,33 +1214,33 @@ def build_quote_pdf():
     y = pdf.get_y()
     pdf.set_fill_color(*PALE); pdf.rect(pdf.l_margin, y, pdf.epw, bh, "F")
     pdf.set_fill_color(*ACCENT); pdf.rect(pdf.l_margin, y, 2.2, bh, "F")
-    pdf.set_xy(pdf.l_margin + 8, y + 3); pdf.set_font("Helvetica", "B", 9); pdf.set_text_color(*BLUE)
+    pdf.set_xy(pdf.l_margin + 8, y + 3); pdf.set_font(PDF_FONT, "B", 9); pdf.set_text_color(*BLUE)
     if C["is_cash"]:
         pdf.cell(0, 5, "ONE-OFF PRICE", ln=True)
-        pdf.set_x(pdf.l_margin + 8); pdf.set_font("Helvetica", "B", 22); pdf.cell(0, 11, money(C["cash_price"]), ln=True)
-        pdf.set_x(pdf.l_margin + 8); pdf.set_font("Helvetica", "", 9); pdf.set_text_color(70, 80, 90)
+        pdf.set_x(pdf.l_margin + 8); pdf.set_font(PDF_FONT, "B", 22); pdf.cell(0, 11, money(C["cash_price"]), ln=True)
+        pdf.set_x(pdf.l_margin + 8); pdf.set_font(PDF_FONT, "", 9); pdf.set_text_color(70, 80, 90)
         pdf.cell(0, 5, "plus VAT - supplied, installed and commissioned", ln=True)
     else:
         pdf.cell(0, 5, "MONTHLY RENTAL", ln=True)
-        pdf.set_x(pdf.l_margin + 8); pdf.set_font("Helvetica", "B", 22); pdf.cell(0, 11, money(C["rental"]) + " per month", ln=True)
+        pdf.set_x(pdf.l_margin + 8); pdf.set_font(PDF_FONT, "B", 22); pdf.cell(0, 11, money(C["rental"]) + " per month", ln=True)
     pdf.set_text_color(0, 0, 0); pdf.set_y(y + bh + 3)
 
     # ── page 2: what's included, next steps and sign-off (page 1 keeps the systems and the price) ──
     if pdf.page_no() == 1:
         pdf.add_page()
     if pdf.get_y() <= pdf.t_margin + 1:
-        pdf.set_font("Helvetica", "B", 9); pdf.set_text_color(*BLUE)
+        pdf.set_font(PDF_FONT, "B", 9); pdf.set_text_color(*BLUE)
         pdf.cell(0, 5, s(f"Quotation {quote_ref()}" + (f"  -  {Q('q_company')}" if Q("q_company") else "")), ln=True)
-        pdf.set_font("Helvetica", "", 8); pdf.set_text_color(90, 100, 110)
+        pdf.set_font(PDF_FONT, "", 8); pdf.set_text_color(90, 100, 110)
         pdf.cell(0, 4.5, s("Continued - " + (f"{money(C['cash_price'])} plus VAT" if C["is_cash"] else f"{money(C['rental'])} per month plus VAT")), ln=True)
         pdf.set_text_color(0, 0, 0)
     lh_band("What's included")
     for t in inc:
-        pdf.set_font("Helvetica", "", 8.5); pdf.set_x(pdf.l_margin + 3); pdf.cell(0, 5, s("-  " + t), ln=True)
+        pdf.set_font(PDF_FONT, "", 8.5); pdf.set_x(pdf.l_margin + 3); pdf.cell(0, 5, s("-  " + t), ln=True)
     ex, ex_total = existing_costs()
     if ex_total > 0 and not C["is_cash"]:
         diff = ex_total - C["rental"]
-        pdf.ln(2); pdf.set_font("Helvetica", "B", 9)
+        pdf.ln(2); pdf.set_font(PDF_FONT, "B", 9)
         pdf.multi_cell(pdf.epw, 5, s(f"Compared with your current monthly air conditioning costs of {money(ex_total)}: "
                          + (f"an estimated saving of {money(diff)} a month." if diff >= 0 else f"{money(-diff)} a month more, for new equipment and cover.")))
 
@@ -1233,14 +1252,14 @@ def build_quote_pdf():
              "Your on-site support starts from installation."]
     for n, t in enumerate(steps, 1):
         need(6)
-        pdf.set_font("Helvetica", "B", 9); pdf.set_x(pdf.l_margin + 2); pdf.cell(7, 5.5, f"{n}.")
-        pdf.set_font("Helvetica", "", 9); pdf.cell(0, 5.5, s(t), ln=True)
+        pdf.set_font(PDF_FONT, "B", 9); pdf.set_x(pdf.l_margin + 2); pdf.cell(7, 5.5, f"{n}.")
+        pdf.set_font(PDF_FONT, "", 9); pdf.cell(0, 5.5, s(t), ln=True)
     pdf.ln(3)
     need(24)
-    pdf.set_font("Helvetica", "", 9.5); pdf.cell(0, 5, "Kind regards,", ln=True); pdf.ln(5)
-    pdf.set_font("Helvetica", "B", 9.5); pdf.cell(0, 5, s(Q("q_rep") or CO["trading"]), ln=True)
+    pdf.set_font(PDF_FONT, "", 9.5); pdf.cell(0, 5, "Kind regards,", ln=True); pdf.ln(5)
+    pdf.set_font(PDF_FONT, "B", 9.5); pdf.cell(0, 5, s(Q("q_rep") or CO["trading"]), ln=True)
     if Q("q_rep"):
-        pdf.set_font("Helvetica", "", 9); pdf.set_text_color(90, 100, 110); pdf.cell(0, 4.6, s(CO["trading"]), ln=True); pdf.set_text_color(0, 0, 0)
+        pdf.set_font(PDF_FONT, "", 9); pdf.set_text_color(90, 100, 110); pdf.cell(0, 4.6, s(CO["trading"]), ln=True); pdf.set_text_color(0, 0, 0)
     pdf.ln(3)
     para(pdf, f"All prices exclude VAT. This quotation is valid for {valid_days} days and is subject to site survey, "
               + ("" if C["is_cash"] else "finance approval, ") + "and our terms and "
@@ -1315,7 +1334,7 @@ def build_shire(C, sign=None):
                 if nm:
                     x0, y0, x1, y1 = [float(z) for z in a["/Rect"]]
                     box[(pi, str(nm))] = (x0, PH - y1, x1 - x0, y1 - y0)       # x, top, width, height
-    ov = FPDF(unit="pt", format=(PW, PH)); ov.set_auto_page_break(False)
+    ov = BrandPDF(unit="pt", format=(PW, PH)); ov.set_auto_page_break(False)
     ops = {n: [] for n in range(1, len(rd.pages) + 1)}
 
     def txt(pg, name, text, size=8.5, bold=False, align="L"):
@@ -1371,13 +1390,13 @@ def build_shire(C, sign=None):
         for op in ops[n]:
             if op[0] == "t":
                 _, (x, top, w, h), text, size, bold, align = op
-                ov.set_text_color(10, 20, 110); ov.set_font("Helvetica", "B" if bold else "", size)
+                ov.set_text_color(10, 20, 110); ov.set_font(PDF_FONT, "B" if bold else "", size)
                 while ov.get_string_width(text) > w - 3 and size > 5:
-                    size -= 0.5; ov.set_font("Helvetica", "B" if bold else "", size)
+                    size -= 0.5; ov.set_font(PDF_FONT, "B" if bold else "", size)
                 ov.set_xy(x + 1.5, top + max((h - size) / 2 - 0.5, 0)); ov.cell(w - 3, size + 1, text, align=align)
             elif op[0] == "m":
                 _, (x, top, w, h), text, size = op
-                ov.set_text_color(10, 20, 110); ov.set_font("Helvetica", "", size)
+                ov.set_text_color(10, 20, 110); ov.set_font(PDF_FONT, "", size)
                 ov.set_xy(x + 1.5, top + 2); ov.multi_cell(w - 3, size + 1.6, text, max_line_height=size + 1.6)
             elif op[0] == "w":
                 _, (x, top, w, h) = op
@@ -1406,15 +1425,15 @@ def build_shire(C, sign=None):
 st.markdown("""
 <style>
 .block-container{padding-top:3.4rem;max-width:1250px}
-.st-hero{background:linear-gradient(120deg,#002869 0%,#0443AE 100%);color:#fff;border-radius:16px;padding:1.1rem 1.4rem;margin-bottom:1rem;border-bottom:3px solid #FF650D}
-.st-hero .lg{background:#fff;border-radius:12px;padding:9px 14px;line-height:0}
-.st-hero .t{font-size:1.5rem;font-weight:800;letter-spacing:.3px}.st-hero .s{color:#BFE6FA;font-size:.9rem}
-.st-card{border:1px solid #223652;border-left:4px solid #FF650D;border-radius:14px;padding:1rem 1.2rem;background:#121D30}
-.st-card .l{font-size:.72rem;font-weight:700;text-transform:uppercase;color:#7FC8EE;letter-spacing:.4px}
-.st-card .v{font-size:1.9rem;font-weight:800;color:#FFFFFF}.st-card .x{font-size:.82rem;color:#8FA9BF}
-.st-warn{border-left:4px solid #FF650D;background:rgba(255,101,13,.12);border-radius:8px;padding:.6rem .9rem;margin:.4rem 0;color:#FFD9B3}
+.st-hero{background:#0B63F6;color:#fff;border-radius:16px;padding:1.2rem 1.5rem;margin-bottom:1rem}
+.st-hero .lg{line-height:0;padding-right:1.2rem;margin-right:.2rem;border-right:1px solid rgba(255,255,255,.35)}
+.st-hero .t{font-size:1.45rem;font-weight:500;letter-spacing:-0.03em}.st-hero .s{color:rgba(255,255,255,.82);font-size:.9rem}
+.st-card{border:1px solid #1F2937;border-left:4px solid #0B63F6;border-radius:14px;padding:1rem 1.2rem;background:#111827}
+.st-card .l{font-size:.72rem;font-weight:700;text-transform:uppercase;color:#5B9BFF;letter-spacing:.4px}
+.st-card .v{font-size:1.9rem;font-weight:500;letter-spacing:-0.03em;color:#FFFFFF}.st-card .x{font-size:.82rem;color:#8D95A3}
+.st-warn{border-left:4px solid #F5B544;background:rgba(245,181,68,.12);border-radius:8px;padding:.6rem .9rem;margin:.4rem 0;color:#FCE7B8}
 .st-bad{border-left:4px solid #F25C5C;background:rgba(242,92,92,.14);border-radius:8px;padding:.6rem .9rem;margin:.4rem 0;color:#FFC9C9}
-h4,h5{color:#7FC8EE !important}
+h4,h5{color:#5B9BFF !important}
 </style>""", unsafe_allow_html=True)
 
 def card(label, value, sub="", target=None):
@@ -1422,7 +1441,7 @@ def card(label, value, sub="", target=None):
                             f"<div class='x'>{esc(sub)}</div></div>", unsafe_allow_html=True)
 
 me = st.session_state.current_user or {}
-_hero_logo = logo_html(46)
+_hero_logo = logo_html(40, "white")
 _hero_txt = (f"<div class='s'>Quotes &amp; paperwork" + (f" · signed in as {esc(me.get('name') or me.get('email'))}" if me else "") + "</div>")
 if _hero_logo:
     st.markdown(f"<div class='st-hero' style='display:flex;align-items:center;gap:1.2rem;flex-wrap:wrap'><div class='lg'>{_hero_logo}</div>"
@@ -1441,10 +1460,10 @@ def _rental_block(target=None):
         lab, small, val, sub = "Cash price (ex VAT)", "", "-" if none else money(CALC["cash_price"]), "plus VAT"
     else:
         lab, small, val, sub = "Monthly rental", CALC["profile"], "-" if none else money(CALC["rental"]), "plus VAT · billed by the funder"
-    t.markdown(f"<div style='display:flex;justify-content:space-between;align-items:baseline'><span style='font-size:.9rem;color:#9FB6CA'>{esc(lab)}</span>"
-               f"<span style='font-size:.72rem;color:#7F95AA'>{esc(small)}</span></div>"
+    t.markdown(f"<div style='display:flex;justify-content:space-between;align-items:baseline'><span style='font-size:.9rem;color:#8D95A3'>{esc(lab)}</span>"
+               f"<span style='font-size:.72rem;color:#8D95A3'>{esc(small)}</span></div>"
                f"<div style='font-size:1.9rem;font-weight:700;line-height:1.15'>{esc(val)}</div>"
-               f"<div style='font-size:.75rem;color:#7F95AA;margin-bottom:.3rem'>{esc(sub)}</div>", unsafe_allow_html=True)
+               f"<div style='font-size:.75rem;color:#8D95A3;margin-bottom:.3rem'>{esc(sub)}</div>", unsafe_allow_html=True)
     if CALC.get("provisional") and not CALC["is_cash"]:
         t.caption("⚠️ The rates for this term are provisional - confirm with the office before quoting.")
 
@@ -1457,7 +1476,7 @@ with st.sidebar:
     st.metric("Systems", CALC["n_units"])
     _rental_block()
     st.markdown(f"<div style='display:flex;justify-content:space-between;align-items:baseline;margin-top:.2rem'>"
-                f"<span style='font-size:.76rem;color:#9FB6CA'>Annual support (after year 1)</span>"
+                f"<span style='font-size:.76rem;color:#8D95A3'>Annual support (after year 1)</span>"
                 f"<span style='font-size:.95rem;font-weight:600'>{'-' if CALC['n_all'] == 0 else esc(money(CALC['support']))}</span></div>", unsafe_allow_html=True)
     _std = [lbl for k, lbl in (("wall", "wall"), ("ceiling", "cassette"), ("ducted", "ducted"), ("lossnay", "Lossnay"))
             if CALC["counts"].get(k, 0) > 0 and float(COST.get("maint_" + k, 0) or 0) <= 0]
@@ -1476,7 +1495,7 @@ with st.sidebar:
     _un = CALC["cash_units"] if CALC["is_cash"] else CALC["units"]
     _gp = CALC["cash_gp"] if CALC["is_cash"] else CALC["gp"]
     if CALC["n_all"] > 0:
-        st.markdown(f"<div style='font-size:1.05rem;font-weight:700;color:#FFB26B'>Units: {_un:.2f}</div>"
+        st.markdown(f"<div style='font-size:1.05rem;font-weight:700;color:#5B9BFF'>Units: {_un:.2f}</div>"
                     , unsafe_allow_html=True)
         if _gp < 0:
             st.markdown("<div class='st-bad'>⛔ Below cost - raise the rental.</div>", unsafe_allow_html=True)
@@ -1573,7 +1592,7 @@ def _brand_badge(brand):
         _t = 'png' if _lg.startswith('iVBOR') else 'webp' if _lg.startswith('UklG') else 'jpeg'
         return (f"<div style='display:inline-block;background:#fff;border-radius:8px;padding:.25rem .7rem;margin:.1rem 0 .4rem'>"
                 f"<img src='data:image/{_t};base64,{_lg}' style='height:28px;max-width:150px;object-fit:contain'></div>")
-    col = BRAND_STYLE.get(brand, "#7FC8EE")
+    col = BRAND_STYLE.get(brand, "#5B9BFF")
     return (f"<div style='display:inline-block;background:#fff;border-radius:8px;padding:.1rem .7rem;margin:.1rem 0 .4rem;"
             f"font-weight:800;letter-spacing:.04em;color:{col};border:2px solid {col}'>{esc(brand.upper())}</div>")
 
@@ -1665,7 +1684,7 @@ with t_eq:
                 # everything chosen on this card, whatever the make
                 chosen = [(i, int(_num(cat_key(i))), b) for b in brands for i in by_brand[b] if int(_num(cat_key(i))) > 0]
                 if chosen:
-                    st.markdown("<div style='font-size:.8rem;color:#FFB26B;margin-top:.2rem'>Selected</div>", unsafe_allow_html=True)
+                    st.markdown("<div style='font-size:.8rem;color:#5B9BFF;margin-top:.2rem'>Selected</div>", unsafe_allow_html=True)
                     for i, q, b in chosen:
                         lab = _variant_label(i, b)
                         st.markdown(f"<div style='font-size:.84rem'>{q} × {esc(b)} {esc(lab)}</div>" if not single else
@@ -1681,7 +1700,7 @@ with t_eq:
         # fixed label: a label that changes would make Streamlit treat it as a new expander and snap it shut
         with st.expander(g, expanded=False):
             if picked:
-                st.markdown(f"<div style='font-size:.85rem;color:#FFB26B'>✔ {picked} selected in {esc(g)}</div>", unsafe_allow_html=True)
+                st.markdown(f"<div style='font-size:.85rem;color:#5B9BFF'>✔ {picked} selected in {esc(g)}</div>", unsafe_allow_html=True)
             if g == "Labour":
                 st.checkbox("Use automatic installation costs", value=True, key="q_auto_install",
                             help="Ticked: the install labour, electrician and any extra days are worked out for you, and the manual lines below are ignored. "
@@ -1835,10 +1854,10 @@ def _ready():
 
 # ───────────────────────────── customer view (for showing the customer on screen in a demo) ─────────────────────────────
 with t_cv:
-    _cvc = "background:#101B2D;border:1px solid #22344F;border-radius:14px;padding:1rem 1.2rem;"
-    st.markdown(f"<div style='{_cvc}border-top:2px solid #4FD1C5;margin-bottom:1rem'>"
+    _cvc = "background:#111827;border:1px solid #1F2937;border-radius:14px;padding:1rem 1.2rem;"
+    st.markdown(f"<div style='{_cvc}border-top:2px solid #5B9BFF;margin-bottom:1rem'>"
                 f"<div style='font-size:1.5rem;font-weight:800'>{esc(CO['trading'])}</div>"
-                f"<div style='color:#9FB6CA;font-size:.9rem'>{('Prepared for: ' + esc(Q('q_company'))) if Q('q_company') else 'Add the customer name in the left-hand bar'}"
+                f"<div style='color:#8D95A3;font-size:.9rem'>{('Prepared for: ' + esc(Q('q_company'))) if Q('q_company') else 'Add the customer name in the left-hand bar'}"
                 f" &nbsp;|&nbsp; {esc(CALC['term_label']) if not CALC['is_cash'] else 'Cash purchase'}</div></div>", unsafe_allow_html=True)
     _eq = [(it, q) for it, q in CALC["qty"] if it["group"] not in ("Materials", "Labour")]
     if not _eq:
@@ -1851,7 +1870,7 @@ with t_cv:
                 with col:
                     _im = image_for(it) or GENERIC_IMAGES.get(it.get("kind"))
                     col.markdown(_img_html(_im) + f"<div style='font-size:.82rem;font-weight:600;line-height:1.3'>{esc(it['name'])}</div>"
-                                 f"<div style='font-size:.75rem;color:#4FD1C5;font-weight:700'>Qty: {q}</div>", unsafe_allow_html=True)
+                                 f"<div style='font-size:.75rem;color:#5B9BFF;font-weight:700'>Qty: {q}</div>", unsafe_allow_html=True)
         st.markdown("")
         cL, cR = st.columns([3, 2])
         _ex, _ex_total = existing_costs()
@@ -1861,17 +1880,17 @@ with t_cv:
                 st.caption("The comparison with the customer's current monthly costs is shown for rental quotes. Switch to Lease on the Quote tab to see it.")
             elif _ex_total > 0:
                 st.markdown("##### 📊 Cost comparison")
-                _rows = "".join(f"<tr><td style='padding:7px 10px;border-bottom:1px solid #22344F'>{esc(l)}</td>"
-                                f"<td style='padding:7px 10px;border-bottom:1px solid #22344F;text-align:right;color:#9FB6CA'>{money(v)}</td></tr>" for l, v in _ex if v)
+                _rows = "".join(f"<tr><td style='padding:7px 10px;border-bottom:1px solid #1F2937'>{esc(l)}</td>"
+                                f"<td style='padding:7px 10px;border-bottom:1px solid #1F2937;text-align:right;color:#8D95A3'>{money(v)}</td></tr>" for l, v in _ex if v)
                 _diff = _ex_total - CALC["rental"]
                 _col = "#34D399"
-                _tbl = ("<table style='width:100%;border-collapse:collapse;font-size:.9rem;background:#101B2D;border-radius:10px'>"
-                        "<tr style='background:#16233A'><th style='padding:8px 10px;text-align:left'>What you pay now (monthly)</th><th style='padding:8px 10px;text-align:right'>Current</th></tr>"
+                _tbl = ("<table style='width:100%;border-collapse:collapse;font-size:.9rem;background:#111827;border-radius:10px'>"
+                        "<tr style='background:#172033'><th style='padding:8px 10px;text-align:left'>What you pay now (monthly)</th><th style='padding:8px 10px;text-align:right'>Current</th></tr>"
                         + _rows +
                         f"<tr style='font-weight:700'><td style='padding:8px 10px'>Total now</td><td style='padding:8px 10px;text-align:right'>{money(_ex_total)}</td></tr>"
-                        f"<tr style='background:#16233A'><th style='padding:8px 10px;text-align:left'>With {esc(CO['trading'])}</th><th style='padding:8px 10px;text-align:right'>New</th></tr>"
-                        f"<tr><td style='padding:7px 10px;border-bottom:1px solid #22344F'>Equipment, installation and {int(COST['free_support_years'])} year on-site support (monthly, ex VAT)</td>"
-                        f"<td style='padding:7px 10px;border-bottom:1px solid #22344F;text-align:right;font-weight:700'>{money(CALC['rental'])}</td></tr></table>")
+                        f"<tr style='background:#172033'><th style='padding:8px 10px;text-align:left'>With {esc(CO['trading'])}</th><th style='padding:8px 10px;text-align:right'>New</th></tr>"
+                        f"<tr><td style='padding:7px 10px;border-bottom:1px solid #1F2937'>Equipment, installation and {int(COST['free_support_years'])} year on-site support (monthly, ex VAT)</td>"
+                        f"<td style='padding:7px 10px;border-bottom:1px solid #1F2937;text-align:right;font-weight:700'>{money(CALC['rental'])}</td></tr></table>")
                 if _diff >= 0:
                     _lbl, _big, _sub = "Monthly saving", money(_diff), f"{money(_diff * 12)} per year"
                 else:
@@ -1882,15 +1901,15 @@ with t_cv:
                          f"<div style='color:{_col}'>{_sub}</div></div>")
                 st.markdown(_tbl, unsafe_allow_html=True)
             else:
-                st.markdown("<div style='padding:.8rem 1rem;background:#101B2D;border:1px dashed #2C4466;border-radius:8px;font-size:.83rem;color:#9FB6CA;text-align:center'>"
+                st.markdown("<div style='padding:.8rem 1rem;background:#111827;border:1px dashed #334155;border-radius:8px;font-size:.83rem;color:#8D95A3;text-align:center'>"
                             "💡 Fill in the customer's <b>Current customer costs</b> in the left-hand bar to show a cost comparison here.</div>", unsafe_allow_html=True)
         with cR:
             st.markdown("##### 💳 Your investment")
             _lab = "Cash price (one-off)" if CALC["is_cash"] else "Monthly rental"
             _val = money(CALC["cash_price"]) if CALC["is_cash"] else money(CALC["rental"])
-            st.markdown(f"<div style='{_cvc}text-align:center'><div style='color:#9FB6CA;font-size:.78rem;font-weight:700;text-transform:uppercase;letter-spacing:.08em'>{_lab}</div>"
+            st.markdown(f"<div style='{_cvc}text-align:center'><div style='color:#8D95A3;font-size:.78rem;font-weight:700;text-transform:uppercase;letter-spacing:.08em'>{_lab}</div>"
                         f"<div style='font-size:2.3rem;font-weight:800'>{_val}</div>"
-                        f"<div style='color:#7F95AA;font-size:.8rem'>plus VAT" + ("" if CALC["is_cash"] else f" · {esc(CALC['profile'])} · {esc(CALC['term_label'])}") + "</div></div>", unsafe_allow_html=True)
+                        f"<div style='color:#8D95A3;font-size:.8rem'>plus VAT" + ("" if CALC["is_cash"] else f" · {esc(CALC['profile'])} · {esc(CALC['term_label'])}") + "</div></div>", unsafe_allow_html=True)
             st.markdown("##### ✅ What's included")
             _eng, _elec = install_summary(CALC)
             for t in ["Supply and installation by qualified F-Gas engineers, including all materials",
