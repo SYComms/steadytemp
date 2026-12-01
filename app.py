@@ -509,6 +509,9 @@ def journey_for(site_pc):
         st.session_state[key] = _t.time() + 60
         return None
 
+FUNDER_PCT_DEFAULT = 10.0      # funder's commission taken off the "Funder pays us" figure in Manual costings (Admin)
+
+
 def calc():
     """The SteadyTemp price book, exactly as the Excel P&L sheet works (see the Air Con P & L Calcs sheet)."""
     C = COST
@@ -589,9 +592,11 @@ def calc():
     rental = round(cp_rental if cp_rental > 0 else (desired if desired > 0 else calc_rental), 2)
     funded = rental / true_rate * 1000.0 if true_rate > 0 else 0.0
     funded_calc = funded
-    mc_funded = _num("q_mc_funded")                               # Manual costings: what the funder actually pays us (lease only)
+    mc_funded = _num("q_mc_funded")                               # Manual costings: what the funder pays us before their cut (lease only)
+    funder_pct = min(max(_num("q_mc_funder_pct", FUNDER_PCT_DEFAULT), 0.0), 100.0)
+    funder_cut = mc_funded * funder_pct / 100.0                   # the funder's commission, taken off the figure entered
     if mc_funded > 0 and st.session_state.get("q_pay_model") != "Cash sale":
-        funded = mc_funded
+        funded = mc_funded - funder_cut
     # Manual costings (Admin): the true equipment / install costs from suppliers and installers. They replace the
     # price-book costs in the profit & loss only - the customer's price still comes from the target rental / price book.
     mc_equip, mc_install = _num("q_mc_equip"), _num("q_mc_install")
@@ -624,6 +629,7 @@ def calc():
         cash_gp=cash_gp, cash_units=cash_units, cash_comm=cash_comm, is_cash=is_cash,
         tbc=[it["name"] for it, _ in qty if it.get("tbc")],
         mc_equip_on=mc_equip > 0, mc_install_on=mc_install > 0, funded_calc=funded_calc,
+        mc_funded=mc_funded, funder_pct=funder_pct, funder_cut=funder_cut,
         mc_funded_on=mc_funded > 0 and not is_cash, mc_on=(mc_equip > 0 or mc_install > 0 or (mc_funded > 0 and not is_cash)),
         equip_pl=equip_pl, install_pl=install_pl, set_up_pl=set_up_pl, gp_book=gp_book, cash_gp_book=cash_gp_book,
     )
@@ -1850,7 +1856,9 @@ def _deal_pl():
                 ("Customer rate / funder rate (per £1,000)", f"{C['rate']:.2f} / {C['true_rate']:.2f}"),
                 ("Funder pays (rental ÷ funder rate × 1,000)", C["funded_calc"])]
         if C["mc_funded_on"]:
-            rows += [("Funder pays - manual costing (used)", C["funded"])]
+            rows += [("Funder pays - manual costing (before funder's commission)", C["mc_funded"]),
+                     (f"Less funder's commission ({C['funder_pct']:g}%)", -C["funder_cut"]),
+                     ("Funder pays us - net (used)", C["funded"])]
         if C["mc_on"]:
             rows += [("Manual costing: equipment" + ("" if C["mc_equip_on"] else " (not set - price book used)"), C["equip_pl"]),
                      ("Manual costing: engineer install" + ("" if C["mc_install_on"] else " (not set - calculated used)"), C["install_pl"]),
@@ -1867,6 +1875,7 @@ def _deal_pl():
 def _reset_mc():
     for _k in ("q_mc_equip", "q_mc_install", "q_mc_funded"):
         st.session_state[_k] = 0.0
+    st.session_state["q_mc_funder_pct"] = FUNDER_PCT_DEFAULT
 
 
 def _manual_costings():
@@ -1890,10 +1899,18 @@ def _manual_costings():
             st.caption(f"Calculated: {money(C['install_total'])}")
         with m3:
             st.number_input("Funder pays us (total £)", min_value=0.0, step=100.0, key="q_mc_funded", disabled=C["is_cash"],
-                            help="The actual payout from the funder's quote for this deal. Replaces the calculated figure "
-                                 "(monthly rental ÷ funder rate × 1,000).")
+                            help="What the funder pays out for this deal, before their commission (taken off below). "
+                                 "Replaces the calculated figure (monthly rental ÷ funder rate × 1,000).")
+            if "q_mc_funder_pct" not in st.session_state:
+                st.session_state["q_mc_funder_pct"] = FUNDER_PCT_DEFAULT
+            st.number_input("Less funder's commission (%)", min_value=0.0, max_value=100.0, step=0.5, key="q_mc_funder_pct",
+                            disabled=C["is_cash"], help="The funder's cut, taken off the figure above. Only used when you enter "
+                                                        "the funder figure - the calculated figure already has it in the rate.")
             if C["is_cash"]:
                 st.caption("Cash sale - no funder payout.")
+            elif C["mc_funded_on"]:
+                st.caption(f"{money(C['mc_funded'])} less {C['funder_pct']:g}% ({money(C['funder_cut'])}) = "
+                           f"**{money(C['funded'])} to us**  ·  calculated: {money(C['funded_calc'])}")
             else:
                 st.caption(f"Calculated: {money(C['funded_calc'])} ({money(C['rental'])}/mo ÷ {C['true_rate']:.2f} × 1,000)")
         if C["mc_on"]:
@@ -1902,7 +1919,8 @@ def _manual_costings():
                 paid = f"customer pays {money(C['cash_price'], 0)} cash"
             else:
                 gp, gp_book, units = C["gp"], C["gp_book"], C["units"]
-                paid = (f"funder pays {money(C['funded'], 0)}" + (" (your figure)" if C["mc_funded_on"] else "")
+                paid = (f"funder pays {money(C['funded'], 0)}"
+                        + (f" (your figure, less {C['funder_pct']:g}%)" if C["mc_funded_on"] else "")
                         + f" for {money(C['rental'])}/mo · {C['profile']}")
             x1, x2, x3 = st.columns(3)
             card("Profit on your costs", money(gp, 0), paid, x1)
