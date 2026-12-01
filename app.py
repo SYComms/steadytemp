@@ -517,6 +517,11 @@ def calc():
     C = COST
     qty, counts, equip_cost, equip_srrp = [], {k: 0 for k in SYSTEM_KINDS}, 0.0, 0.0
     auto_install = bool(st.session_state.get("q_auto_install", True))     # automatic installation costs, or the manual labour lines
+    mc_use = bool(st.session_state.get("q_mc_use", False))               # Admin → Manual costings ticked for this deal
+    _mc_elec_raw = st.session_state.get("q_mc_elec")
+    mc_elec_set = mc_use and _mc_elec_raw not in (None, "")
+    mc_elec = float(_mc_elec_raw) if mc_elec_set else 0.0
+    elec_excluded = mc_use and not mc_elec_set          # manual costings with the electrician box blank: no electrician at all
     labour_cost = labour_srrp = 0.0; eng_days = 0
     for it in CFG["catalogue"]:
         q = int(_num(cat_key(it)))
@@ -524,7 +529,9 @@ def calc():
             continue
         if it["group"] == "Labour":
             if auto_install:
-                continue                                      # manual labour lines are ignored while the automatic costs are in use
+                continue
+            if elec_excluded and "electrician" in it["name"].lower():
+                continue                                      # electrician excluded in Manual costings                                      # manual labour lines are ignored while the automatic costs are in use
             qty.append((it, q))
             _m = max(1, int(_num("q_engineers") or 1)) if "engineer" in it["name"].lower() else 1     # manual engineer-day lines are multiplied by the team size
             labour_cost += q * _m * float(it["cost"]); labour_srrp += q * _m * srrp_of(it)
@@ -555,7 +562,7 @@ def calc():
     cherry = C["cherry_picker"] if st.session_state.get("q_cherry") == "Yes" else 0.0
     pump = int(_num("q_pumps")) * C["pump"]
     extras = cherry + pump
-    install_elec = n_sys * C["electrician"] if auto_install else 0.0
+    install_elec = n_sys * C["electrician"] if (auto_install and not elec_excluded) else 0.0
     install_eng = (counts["wall"] * C["lab_wall"] + counts["ceiling"] * C["lab_ceiling"]
                    + counts["ducted"] * C["lab_ducted"] + counts["lossnay"] * C["lab_lossnay"]) if auto_install else 0.0
     install = install_elec + install_eng
@@ -592,16 +599,22 @@ def calc():
     rental = round(cp_rental if cp_rental > 0 else (desired if desired > 0 else calc_rental), 2)
     funded = rental / true_rate * 1000.0 if true_rate > 0 else 0.0
     funded_calc = funded
-    mc_funded = _num("q_mc_funded")                               # Manual costings: what the funder pays us before their cut (lease only)
+    mc_funded_auto = not bool(st.session_state.get("q_mc_funded_typed", False))
+    mc_funded_gross_auto = round(rental * term, 2)                # rental × term: what the funder pays before their cut
+    mc_funded = (mc_funded_gross_auto if mc_funded_auto else _num("q_mc_funded")) if mc_use else 0.0
     funder_pct = min(max(_num("q_mc_funder_pct", FUNDER_PCT_DEFAULT), 0.0), 100.0)
     funder_cut = mc_funded * funder_pct / 100.0                   # the funder's commission, taken off the figure entered
     if mc_funded > 0 and st.session_state.get("q_pay_model") != "Cash sale":
         funded = mc_funded - funder_cut
     # Manual costings (Admin): the true equipment / install costs from suppliers and installers. They replace the
     # price-book costs in the profit & loss only - the customer's price still comes from the target rental / price book.
-    mc_equip, mc_install = _num("q_mc_equip"), _num("q_mc_install")
+    mc_equip = _num("q_mc_equip") if mc_use else 0.0
+    mc_install = _num("q_mc_install") if mc_use else 0.0
+    eng_book = max(install_total - install_elec, 0.0)                # engineer labour + extra days (electrician is separate)
     equip_pl = mc_equip if mc_equip > 0 else equip_cost
-    install_pl = mc_install if mc_install > 0 else install_total
+    eng_pl = mc_install if mc_install > 0 else eng_book
+    elec_pl = mc_elec if mc_elec_set else (0.0 if elec_excluded else install_elec)
+    install_pl = (eng_pl + elec_pl) if mc_use else install_total
     set_up_pl = set_up - equip_cost - install_total + equip_pl + install_pl     # set-up costs with the true costs in
     gp_book = funded - set_up                                                       # profit on price-book costs (for comparison)
     gp = funded - set_up_pl
@@ -629,8 +642,9 @@ def calc():
         cash_gp=cash_gp, cash_units=cash_units, cash_comm=cash_comm, is_cash=is_cash,
         tbc=[it["name"] for it, _ in qty if it.get("tbc")],
         mc_equip_on=mc_equip > 0, mc_install_on=mc_install > 0, funded_calc=funded_calc,
-        mc_funded=mc_funded, funder_pct=funder_pct, funder_cut=funder_cut,
-        mc_funded_on=mc_funded > 0 and not is_cash, mc_on=(mc_equip > 0 or mc_install > 0 or (mc_funded > 0 and not is_cash)),
+        mc_funded=mc_funded, funder_pct=funder_pct, funder_cut=funder_cut, mc_funded_auto=mc_funded_auto,
+        mc_funded_gross_auto=mc_funded_gross_auto, mc_funded_on=mc_funded > 0 and not is_cash, mc_on=mc_use,
+        mc_elec_set=mc_elec_set, elec_excluded=elec_excluded, eng_book=eng_book, eng_pl=eng_pl, elec_pl=elec_pl,
         equip_pl=equip_pl, install_pl=install_pl, set_up_pl=set_up_pl, gp_book=gp_book, cash_gp_book=cash_gp_book,
     )
 
@@ -1066,6 +1080,8 @@ def install_summary(C):
         eng = (f"Engineer installation - estimated {C['est_days']} day{'s' if C['est_days'] != 1 else ''}"
                + (f" with {C['engineers']} engineers" if C.get("engineers", 1) > 1 else ""))
     elec = ""
+    if C.get("elec_excluded"):
+        return eng, elec                                     # electrician left out in Manual costings
     if C.get("auto_install"):
         if C.get("install_elec", 0) > 0:
             n = C.get("n_units", 0)
@@ -1856,12 +1872,13 @@ def _deal_pl():
                 ("Customer rate / funder rate (per £1,000)", f"{C['rate']:.2f} / {C['true_rate']:.2f}"),
                 ("Funder pays (rental ÷ funder rate × 1,000)", C["funded_calc"])]
         if C["mc_funded_on"]:
-            rows += [("Funder pays - manual costing (before funder's commission)", C["mc_funded"]),
+            rows += [("Funder pays - manual costing" + (" (rental × term)" if C["mc_funded_auto"] else "") + " before funder's commission", C["mc_funded"]),
                      (f"Less funder's commission ({C['funder_pct']:g}%)", -C["funder_cut"]),
                      ("Funder pays us - net (used)", C["funded"])]
         if C["mc_on"]:
             rows += [("Manual costing: equipment" + ("" if C["mc_equip_on"] else " (not set - price book used)"), C["equip_pl"]),
-                     ("Manual costing: engineer install" + ("" if C["mc_install_on"] else " (not set - calculated used)"), C["install_pl"]),
+                     ("Manual costing: engineer install" + ("" if C["mc_install_on"] else " (not set - calculated used)"), C["eng_pl"]),
+                     ("Manual costing: electrician" + ("" if C["mc_elec_set"] else " (left blank - excluded from quote & paperwork)"), C["elec_pl"]),
                      ("Set-up costs using manual costings", C["set_up_pl"]),
                      ("Gross profit on price-book costs (lease, for comparison)", C["gp_book"])]
         rows += [("Gross profit (lease)" + (" - manual costings" if C["mc_on"] else ""), C["gp"]),
@@ -1875,60 +1892,90 @@ def _deal_pl():
 def _reset_mc():
     for _k in ("q_mc_equip", "q_mc_install", "q_mc_funded"):
         st.session_state[_k] = 0.0
+    st.session_state["q_mc_elec"] = None
+    st.session_state["q_mc_funded_typed"] = False
     st.session_state["q_mc_funder_pct"] = FUNDER_PCT_DEFAULT
 
 
 def _manual_costings():
-    """True costs from suppliers / installers for this deal. They replace the price-book costs in the profit & loss
-    (and so the commission units); the customer's price still comes from the target rental and lease profile."""
+    """True costs from suppliers / installers for this deal, and what the funder pays us. When ticked they replace the
+    price-book figures in the profit & loss (and so the commission units); the customer's price still comes from the
+    target rental. Leaving the electrician blank leaves the electrician off the quote and paperwork altogether."""
     C = CALC
     with st.container(border=True):
         st.markdown("##### 🧾 Manual costings - this deal")
-        st.caption("Enter the true costs to us from suppliers and installers, and what the funder actually pays us. "
-                   "Leave a box at 0 to use the calculated figure. "
-                   "These change the profit, commission and units only - the customer's price stays as set by the target rental. "
-                   "They're saved with the quote.")
-        m1, m2, m3 = st.columns(3)
+        on = st.checkbox("Use manual costings for this deal", key="q_mc_use",
+                         help="Tick to use your own costs and the funder figure for the profit, commission and units. "
+                              "Untick to go back to the price book. Your figures are kept and saved with the quote.")
+        if not on:
+            st.caption("Off - the profit uses the price book and calculated costs. Tick the box to enter true costs.")
+        else:
+            st.caption("Leave a cost at 0 to use the price-book figure. The customer's price stays as set by the target rental.")
+        m1, m2 = st.columns(2)
         with m1:
-            st.number_input("Cost of equipment (total £)", min_value=0.0, step=10.0, key="q_mc_equip",
+            st.number_input("Cost of equipment (total £)", min_value=0.0, step=10.0, key="q_mc_equip", disabled=not on,
                             help="Replaces the price-book cost of all the equipment and materials in this quote.")
             st.caption(f"Price book: {money(C['equip_cost'])}")
         with m2:
-            st.number_input("Cost of engineer install (total £)", min_value=0.0, step=10.0, key="q_mc_install",
-                            help="Replaces the calculated installation cost: engineer labour, electrician and any extra days.")
-            st.caption(f"Calculated: {money(C['install_total'])}")
+            st.number_input("Cost of engineer install (total £)", min_value=0.0, step=10.0, key="q_mc_install", disabled=not on,
+                            help="Replaces the calculated engineer labour and any extra days. The electrician is separate.")
+            st.caption(f"Calculated: {money(C['eng_book'])}")
+        m3, m4 = st.columns(2)
         with m3:
-            st.number_input("Funder pays us (total £)", min_value=0.0, step=100.0, key="q_mc_funded", disabled=C["is_cash"],
-                            help="What the funder pays out for this deal, before their commission (taken off below). "
-                                 "Replaces the calculated figure (monthly rental ÷ funder rate × 1,000).")
-            if "q_mc_funder_pct" not in st.session_state:
-                st.session_state["q_mc_funder_pct"] = FUNDER_PCT_DEFAULT
-            st.number_input("Less funder's commission (%)", min_value=0.0, max_value=100.0, step=0.5, key="q_mc_funder_pct",
-                            disabled=C["is_cash"], help="The funder's cut, taken off the figure above. Only used when you enter "
-                                                        "the funder figure - the calculated figure already has it in the rate.")
-            if C["is_cash"]:
-                st.caption("Cash sale - no funder payout.")
-            elif C["mc_funded_on"]:
-                st.caption(f"{money(C['mc_funded'])} less {C['funder_pct']:g}% ({money(C['funder_cut'])}) = "
-                           f"**{money(C['funded'])} to us**  ·  calculated: {money(C['funded_calc'])}")
+            if "q_mc_elec" not in st.session_state:
+                st.session_state["q_mc_elec"] = None
+            st.number_input("Cost of electrician (total £)", min_value=0.0, step=10.0, key="q_mc_elec", disabled=not on,
+                            value=None, placeholder="Blank = no electrician",
+                            help="Enter the electrician's cost to include one. Leave blank and the electrician is left out "
+                                 "of the costs, the quote and the paperwork.")
+            if on:
+                st.caption("Electrician included on the quote and paperwork." if C["mc_elec_set"]
+                           else "**No electrician** - left off the costs, quote and paperwork.")
             else:
-                st.caption(f"Calculated: {money(C['funded_calc'])} ({money(C['rental'])}/mo ÷ {C['true_rate']:.2f} × 1,000)")
+                st.caption(f"Calculated: {money(C['install_elec'])}")
+        with m4:
+            if C["is_cash"]:
+                st.number_input("Funder pays us (total £)", min_value=0.0, key="q_mc_funded", disabled=True)
+                st.caption("Cash sale - no funder payout.")
+            else:
+                typed = st.checkbox("Enter the funder figure myself", key="q_mc_funded_typed", disabled=not on,
+                                    help="Unticked, the funder figure is the rental × the term, worked out for you.")
+                if not typed:
+                    st.session_state["q_mc_funded"] = C["mc_funded_gross_auto"]      # keeps the box showing rental × term
+                st.number_input("Funder pays us (total £)", min_value=0.0, step=100.0, key="q_mc_funded",
+                                disabled=(not on) or (not typed),
+                                help="What the funder pays out before their commission (taken off below).")
+        if not C["is_cash"]:
+            p1, p2 = st.columns(2)
+            with p1:
+                if "q_mc_funder_pct" not in st.session_state:
+                    st.session_state["q_mc_funder_pct"] = FUNDER_PCT_DEFAULT
+                st.number_input("Less funder's commission (%)", min_value=0.0, max_value=100.0, step=0.5, key="q_mc_funder_pct",
+                                disabled=not on, help="The funder's cut, taken off the funder figure.")
+            with p2:
+                if C["mc_funded_on"]:
+                    _how = (f"{money(C['rental'])}/mo × {C['term']} months = " if C["mc_funded_auto"] else "")
+                    st.markdown(f"<div style='margin-top:1.9rem;font-size:.9rem'>{_how}{money(C['mc_funded'])} less "
+                                f"{C['funder_pct']:g}% ({money(C['funder_cut'])}) = <b>{money(C['funded'])} to us</b></div>",
+                                unsafe_allow_html=True)
+                else:
+                    st.markdown(f"<div style='margin-top:1.9rem;font-size:.9rem;opacity:.75'>Calculated funder payout: "
+                                f"{money(C['funded_calc'])} ({money(C['rental'])}/mo ÷ {C['true_rate']:.2f} × 1,000)</div>",
+                                unsafe_allow_html=True)
         if C["mc_on"]:
             if C["is_cash"]:
                 gp, gp_book, units = C["cash_gp"], C["cash_gp_book"], C["cash_units"]
                 paid = f"customer pays {money(C['cash_price'], 0)} cash"
             else:
                 gp, gp_book, units = C["gp"], C["gp_book"], C["units"]
-                paid = (f"funder pays {money(C['funded'], 0)}"
-                        + (f" (your figure, less {C['funder_pct']:g}%)" if C["mc_funded_on"] else "")
-                        + f" for {money(C['rental'])}/mo · {C['profile']}")
+                paid = f"funder pays us {money(C['funded'], 0)} for {money(C['rental'])}/mo · {C['profile']}"
             x1, x2, x3 = st.columns(3)
             card("Profit on your costs", money(gp, 0), paid, x1)
             _diff = gp - gp_book
-            card("Price-book profit", money(gp_book, 0), f"{'+' if _diff >= 0 else '-'}{money(abs(_diff), 0)} with your costs", x2)
+            card("Price-book profit", money(gp_book, 0), f"{'+' if _diff >= 0 else '-'}{money(abs(_diff), 0)} with your figures", x2)
             card("Commission units", f"{units:.2f}", f"£{COST['unit_size']:,.0f} profit = 1 unit", x3)
             if gp < 0:
-                st.markdown("<div class='st-bad'>⛔ On your costs this deal makes a loss - raise the rental/price.</div>", unsafe_allow_html=True)
+                st.markdown("<div class='st-bad'>⛔ On your figures this deal makes a loss - raise the rental/price.</div>", unsafe_allow_html=True)
             st.button("↩️ Clear manual costings", on_click=_reset_mc, key="btn_reset_mc")
 
 
