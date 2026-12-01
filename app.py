@@ -588,14 +588,22 @@ def calc():
     cp_rental, cp_cash, cp_support = _num("q_cp_rental"), _num("q_cp_cash"), _num("q_cp_support")   # admin "customer pays" prices
     rental = round(cp_rental if cp_rental > 0 else (desired if desired > 0 else calc_rental), 2)
     funded = rental / true_rate * 1000.0 if true_rate > 0 else 0.0
-    gp = funded - set_up
+    # Manual costings (Admin): the true equipment / install costs from suppliers and installers. They replace the
+    # price-book costs in the profit & loss only - the customer's price still comes from the target rental / price book.
+    mc_equip, mc_install = _num("q_mc_equip"), _num("q_mc_install")
+    equip_pl = mc_equip if mc_equip > 0 else equip_cost
+    install_pl = mc_install if mc_install > 0 else install_total
+    set_up_pl = set_up - equip_cost - install_total + equip_pl + install_pl     # set-up costs with the true costs in
+    gp_book = funded - set_up                                                       # profit on price-book costs (for comparison)
+    gp = funded - set_up_pl
     units = gp / C["unit_size"] if C["unit_size"] else 0.0
     commission = units * C["unit_value"]
     # cash sale
     cash_list = subtotal * C["cash_load"]
     vol_disc = _num("q_vol_discount")
     cash_price = round(cp_cash if cp_cash > 0 else cash_list - vol_disc, 2)
-    cash_gp = cash_price - set_up
+    cash_gp_book = cash_price - set_up
+    cash_gp = cash_price - set_up_pl
     cash_units = cash_gp / C["unit_size"] if C["unit_size"] else 0.0
     cash_comm = cash_units * C["unit_value"]
     is_cash = st.session_state.get("q_pay_model") == "Cash sale"
@@ -611,6 +619,8 @@ def calc():
         commission=commission, co_profit=gp - commission, cash_list=round(cash_list, 2), cash_price=cash_price,
         cash_gp=cash_gp, cash_units=cash_units, cash_comm=cash_comm, is_cash=is_cash,
         tbc=[it["name"] for it, _ in qty if it.get("tbc")],
+        mc_equip_on=mc_equip > 0, mc_install_on=mc_install > 0, mc_on=(mc_equip > 0 or mc_install > 0),
+        equip_pl=equip_pl, install_pl=install_pl, set_up_pl=set_up_pl, gp_book=gp_book, cash_gp_book=cash_gp_book,
     )
 
 CALC = calc()
@@ -1831,14 +1841,61 @@ def _deal_pl():
                 ("Manual labour lines (when automatic is off)", C["labour_cost"]),
                 ("Installation cost used" + (" (admin override)" if C["cp_install_on"] else ""), C["install_total"]), ("Cashback + other costs", C["other"]),
                 ("Telemarketing, override, min. commission", C["additional"]),
-                ("Set-up costs & equipment", C["set_up"]), ("Sub total for lease calcs", C["subtotal"]),
+                ("Set-up costs & equipment (price book)", C["set_up"]), ("Sub total for lease calcs", C["subtotal"]),
                 ("Customer rate / funder rate (per £1,000)", f"{C['rate']:.2f} / {C['true_rate']:.2f}"),
-                ("Funder pays (rental ÷ funder rate × 1,000)", C["funded"]), ("Gross profit (lease)", C["gp"]),
+                ("Funder pays (rental ÷ funder rate × 1,000)", C["funded"])]
+        if C["mc_on"]:
+            rows += [("Manual costing: equipment" + ("" if C["mc_equip_on"] else " (not set - price book used)"), C["equip_pl"]),
+                     ("Manual costing: engineer install" + ("" if C["mc_install_on"] else " (not set - calculated used)"), C["install_pl"]),
+                     ("Set-up costs using manual costings", C["set_up_pl"]),
+                     ("Gross profit on price-book costs (lease, for comparison)", C["gp_book"])]
+        rows += [("Gross profit (lease)" + (" - manual costings" if C["mc_on"] else ""), C["gp"]),
                 ("Commission (lease)", C["commission"]), ("Company profit after commission (lease)", C["co_profit"]),
                 ("Cash list price", C["cash_list"]), ("Cash price after discount", C["cash_price"]),
-                ("Gross profit (cash)", C["cash_gp"]), ("Commission (cash)", C["cash_comm"])]
+                ("Gross profit (cash)" + (" - manual costings" if C["mc_on"] else ""), C["cash_gp"]), ("Commission (cash)", C["cash_comm"])]
         st.dataframe(pd.DataFrame([(a_, b_ if isinstance(b_, str) else f"{float(b_):,.2f}") for a_, b_ in rows],
                                   columns=["Line", "£"]), **FW, hide_index=True)
+
+# ───────────────────────────── manual costings (top of Admin) ─────────────────────────────
+def _reset_mc():
+    for _k in ("q_mc_equip", "q_mc_install"):
+        st.session_state[_k] = 0.0
+
+
+def _manual_costings():
+    """True costs from suppliers / installers for this deal. They replace the price-book costs in the profit & loss
+    (and so the commission units); the customer's price still comes from the target rental and lease profile."""
+    C = CALC
+    with st.container(border=True):
+        st.markdown("##### 🧾 Manual costings - this deal")
+        st.caption("Enter the true costs to us from suppliers and installers. Leave a box at 0 to use the price-book figure. "
+                   "These change the profit, commission and units only - the customer's price stays as set by the target rental. "
+                   "They're saved with the quote.")
+        m1, m2 = st.columns(2)
+        with m1:
+            st.number_input("Cost of equipment (total £)", min_value=0.0, step=10.0, key="q_mc_equip",
+                            help="Replaces the price-book cost of all the equipment and materials in this quote.")
+            st.caption(f"Price book: {money(C['equip_cost'])}")
+        with m2:
+            st.number_input("Cost of engineer install (total £)", min_value=0.0, step=10.0, key="q_mc_install",
+                            help="Replaces the calculated installation cost: engineer labour, electrician and any extra days.")
+            st.caption(f"Calculated: {money(C['install_total'])}")
+        if C["mc_on"]:
+            if C["is_cash"]:
+                gp, gp_book, units = C["cash_gp"], C["cash_gp_book"], C["cash_units"]
+                paid = f"customer pays {money(C['cash_price'], 0)} cash"
+            else:
+                gp, gp_book, units = C["gp"], C["gp_book"], C["units"]
+                paid = f"funder pays {money(C['funded'], 0)} for {money(C['rental'])}/mo · {C['profile']}"
+            x1, x2, x3 = st.columns(3)
+            card("Profit on your costs", money(gp, 0), paid, x1)
+            _diff = gp - gp_book
+            card("Price-book profit", money(gp_book, 0), f"{'+' if _diff >= 0 else '-'}{money(abs(_diff), 0)} with your costs", x2)
+            card("Commission units", f"{units:.2f}", f"£{COST['unit_size']:,.0f} profit = 1 unit", x3)
+            if gp < 0:
+                st.markdown("<div class='st-bad'>⛔ On your costs this deal makes a loss - raise the rental/price.</div>", unsafe_allow_html=True)
+            st.button("↩️ Clear manual costings", on_click=_reset_mc, key="btn_reset_mc")
+
 
 # ───────────────────────────── paperwork ─────────────────────────────
 def _fname(ext):
@@ -2052,6 +2109,7 @@ if IS_ADMIN and t_admin is not None:
         st.markdown("<div class='st-warn'>Changes here apply straight away but last only until the app restarts. "
                     "Use <b>Backup</b> to download <code>config.json</code> and upload it to GitHub to make them permanent.</div>",
                     unsafe_allow_html=True)
+        _manual_costings()
         a_pl, a_cp, a_cat, a_rates, a_costs, a_co, a_bk = st.tabs(["Deal P&L", "Customer prices", "Catalogue", "Lease rates", "Costs & fees", "Company & terms", "Backup"])
 
         with a_pl:
